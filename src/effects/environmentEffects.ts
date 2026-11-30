@@ -19,16 +19,16 @@ export class EnvironmentEffects {
   private clock = 0;
   private steamClock = 0;
   private seed = 28091;
-  constructor(private scene: Phaser.Scene, private anchors: EnvironmentAnchors) {
+  constructor(private scene: Phaser.Scene, private anchors: EnvironmentAnchors, private levelSurfaces: number[][] = surfaces, private relayX = 5535, private outdoors = true) {
     this.rain = scene.add.graphics().setScrollFactor(0).setDepth(10);
     this.signs = anchors.signs.map((sign, i) => ({ sign, glow: scene.add.image(sign.x, sign.y, 'fx-glow').setTint(i%2 ? 0x59f5e6 : 0xff418e).setScale(1.5).setDepth(-4).setBlendMode(Phaser.BlendModes.ADD).setAlpha(.25) }));
-    this.relay = scene.add.image(5535, GROUND - 61, 'fx-glow').setScale(1.9).setDepth(-1.5).setTint(0xff477c).setBlendMode(Phaser.BlendModes.ADD).setAlpha(.35);
+    this.relay = scene.add.image(this.relayX, GROUND - 61, 'fx-glow').setScale(1.9).setDepth(-1.5).setTint(0xff477c).setBlendMode(Phaser.BlendModes.ADD).setAlpha(.35);
   }
   private rand(): number { this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0; return this.seed / 4294967296; }
   update(dt: number, relayOffline: boolean): void {
     this.clock += dt;
     const q = effectsQuality(), high = q === 'high', low = q === 'low';
-    const desired = high ? 120 : low ? 38 : 75;
+    const desired = this.outdoors ? (high ? 120 : low ? 38 : 75) : 0;
     const cam = this.scene.cameras.main, left = cam.scrollX;
     for (let i = this.drops.length; i < desired; i++) this.drops.push({ x: this.rand()*WIDTH, y: this.rand()*HEIGHT, speed: 210+this.rand()*260 });
     this.drops.length = desired;
@@ -41,7 +41,7 @@ export class EnvironmentEffects {
       if (!low && this.splashes.length < (high ? 44 : 18)) {
         const wx = drop.x+left;
         let hit = Infinity;
-        for (const [x,y,w] of surfaces) if (wx >= x && wx <= x+w && oldY < y && drop.y >= y) hit = Math.min(hit,y);
+        for (const [x,y,w] of this.levelSurfaces) if (wx >= x && wx <= x+w && oldY < y && drop.y >= y) hit = Math.min(hit,y);
         if (Number.isFinite(hit)) {
           if (this.rand() < (high ? .65 : .4)) this.splashes.push({ x: wx, y: hit, age: 0 });
           drop.y = -15; drop.x = this.rand()*WIDTH;
@@ -63,7 +63,7 @@ export class EnvironmentEffects {
       sign.setAlpha(low ? 1 : flicker);
       glow.setVisible(!low && sign.x>=left-100 && sign.x<=left+WIDTH+100).setAlpha(flicker*(high?.38:.22));
     }
-    this.relay.setVisible(!low && left+WIDTH>5350).setTint(relayOffline?0x59f5e6:0xff477c).setAlpha((relayOffline?.24:.40)*( .8+.2*Math.sin(this.clock*.004)));
+    this.relay.setVisible(!low && left+WIDTH>this.relayX-185).setTint(relayOffline?0x59f5e6:0xff477c).setAlpha((relayOffline?.24:.40)*( .8+.2*Math.sin(this.clock*.004)));
     this.steamClock += dt;
     if (this.steamClock >= (high?270:620)) {
       this.steamClock=0;

@@ -1,0 +1,5 @@
+import Phaser from 'phaser';
+import type {TransitEnemy} from '../levels/definitions';
+export const TRANSIT_ENEMIES:Record<TransitEnemy,{size:number;hp:number;body:[number,number,number,number]}>={crawler:{size:64,hp:38,body:[48,32,8,16]},arc:{size:64,hp:58,body:[44,30,10,17]},blockade:{size:64,hp:105,body:[44,48,10,8]},switchback:{size:128,hp:640,body:[110,98,9,30]}};
+export function preloadTransitEnemies(s:Phaser.Scene){for(const [key,{size}] of Object.entries(TRANSIT_ENEMIES))if(!s.textures.exists(key))s.load.spritesheet(key,`/assets/enemies/${key}.png`,{frameWidth:size,frameHeight:size});}
+export function registerTransitAnimations(s:Phaser.Scene){for(const key of Object.keys(TRANSIT_ENEMIES))for(const [row,name,count,fps,repeat] of [[0,'idle',4,6,-1],[1,'run',4,10,-1],[2,'attack',4,12,0],[3,key==='switchback'?'enraged':'hurt',4,8,key==='switchback'?-1:0],[4,'death',5,8,0]] as const){const anim=key+'-'+name;if(!s.anims.exists(anim))s.anims.create({key:anim,frames:s.anims.generateFrameNumbers(key,{start:row*8,end:row*8+count-1}),frameRate:fps,repeat});}}

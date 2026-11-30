@@ -4,8 +4,9 @@ export const DEFAULT_AUDIO: AudioSettings = {master:.8,music:.45,sfx:.85,ambient
 const STORAGE='dead-signal.audio.v1';
 const ROOT='/assets/audio/';
 const MUSIC={ready:'music/dead-signal',playing:'music/neon-slums',boss:'music/hostile-transmission',won:'music/relay-offline',dead:'music/connection-lost'} as const;
+const TRANSIT_MUSIC=['music/transit-line','music/switchback'] as const;
 const AMBIENCE=['ambience/rain','ambience/city','ambience/interference'] as const;
-const SFX=['weapons/pulse-pistol','weapons/neon-smg','weapons/arc-shotgun','player/step-1','player/step-2','player/land','player/jump','player/dash','player/hurt','player/death','enemies/hollow-fire','enemies/drone-fire','enemies/turret-fire','enemies/boss-fire','enemies/hollow-glitch','enemies/drone-motor','enemies/turret-servo','enemies/boss-step','combat/impact','combat/terrain-impact','combat/explosion','combat/boss-explosion','ui/select','ui/health','ui/weapon','ui/switch','ui/win','ui/relay'] as const;
+const SFX=['weapons/pulse-pistol','weapons/neon-smg','weapons/arc-shotgun','player/step-1','player/step-2','player/land','player/jump','player/dash','player/hurt','player/death','enemies/hollow-fire','enemies/drone-fire','enemies/turret-fire','enemies/boss-fire','enemies/hollow-glitch','enemies/drone-motor','enemies/turret-servo','enemies/boss-step','combat/impact','combat/terrain-impact','combat/explosion','combat/boss-explosion','ui/select','ui/health','ui/weapon','ui/switch','ui/win','ui/relay','enemies/crawler-snap','enemies/arc-charge','enemies/arc-fire','enemies/blockade-fire','enemies/switchback-fire','enemies/crawler-step','enemies/arc-motor','enemies/blockade-step','enemies/switchback-step','ui/checkpoint'] as const;
 export type Effect = typeof SFX[number];
 const clamp=(v:number)=>Math.min(1,Math.max(0,v));
 function readSettings():AudioSettings {
@@ -18,6 +19,8 @@ export class AudioManager {
  private ctx?:AudioContext;private master?:GainNode;private music?:GainNode;private sfx?:GainNode;private ambient?:GainNode;
  private cache=new Map<string,AudioBuffer>();private pending=new Map<string,Promise<AudioBuffer|undefined>>();private failed=new Set<string>();
  private loops=new Map<Bus,Loop>();private retiring=new Set<Loop>();private offsets=new Map<Bus,{key:string;offset:number}>();private voices=new Set<Voice>();private requested=new Map<Bus,string>();
+ private district:1|2=1;
+ setDistrict(id:1|2):void{this.district=id;}
  private generation=0;private phase:AudioPhase='ready';private boss=false;private cleared=false;private hidden=false;private listenerX=100;private listenerY=438;private prewarmed=false;private unlocking?:Promise<void>;
  private settings=readSettings();private listeners=new Set<()=>void>();
  getSettings():AudioSettings{return {...this.settings};}
@@ -37,7 +40,7 @@ export class AudioManager {
    if(!this.unlocking){this.unlocking=this.ctx.resume().then(()=>{this.sync();this.warm();}).catch(()=>{}).finally(()=>{this.unlocking=undefined;});}
   }catch{/* Audio must never block gameplay. */}
  }
- private warm():void{if(this.prewarmed)return;this.prewarmed=true;for(const key of SFX)void this.load('sfx/'+key,false);for(const key of Object.values(MUSIC))void this.load(key,true);for(const key of AMBIENCE)void this.load(key,true);}
+ private warm():void{if(this.prewarmed)return;this.prewarmed=true;for(const key of SFX)void this.load('sfx/'+key,false);for(const key of Object.values(MUSIC))void this.load(key,true);for(const key of AMBIENCE)void this.load(key,true);for(const key of TRANSIT_MUSIC)void this.load(key,true);}
  private load(key:string,loop:boolean):Promise<AudioBuffer|undefined>{
   const cached=this.cache.get(key);if(cached)return Promise.resolve(cached);const pending=this.pending.get(key);if(pending)return pending;if(!this.ctx||this.failed.has(key))return Promise.resolve(undefined);
   const ctx=this.ctx;const job=(async()=>{for(const ext of loop?['ogg','mp3']:['wav']){try{const res=await fetch(ROOT+key+'.'+ext);if(!res.ok)continue;const b=await ctx.decodeAudioData(await res.arrayBuffer());this.cache.set(key,b);return b;}catch{/* Try fallback. */}}this.failed.add(key);return undefined;})();this.pending.set(key,job);void job.finally(()=>this.pending.delete(key));return job;
@@ -56,12 +59,12 @@ export class AudioManager {
  setHidden(hidden:boolean):void{if(this.hidden===hidden)return;const was=this.blocked;this.hidden=hidden;if(this.blocked&&!was)this.stopAll(true);else if(!this.blocked)this.sync();}
  setEncounter(boss:boolean,cleared:boolean):void{if(boss===this.boss&&cleared===this.cleared)return;this.boss=boss;this.cleared=cleared;this.sync();}
  listener(x:number,y:number):void{this.listenerX=x;this.listenerY=y;const l=this.loops.get('signal');if(l&&!l.retiring){const v=this.signalLevel();if(Math.abs(v-l.level)>.015){l.level=v;this.gainTo(l.gain,v);}}}
- private signalLevel():number{return this.cleared?0:.65*Math.max(0,1-Math.abs(this.listenerX-5535)/900);}
- private desiredMusic():string{return this.phase==='playing'?(this.cleared?MUSIC.won:this.boss?MUSIC.boss:MUSIC.playing):this.phase==='paused'?MUSIC.playing:MUSIC[this.phase];}
+ private signalLevel():number{return this.cleared?0:.65*Math.max(0,1-Math.abs(this.listenerX-(this.district===2?8340:5535))/900);}
+ private desiredMusic():string{return this.phase==='playing'?(this.cleared?MUSIC.won:this.boss?(this.district===2?TRANSIT_MUSIC[1]:MUSIC.boss):(this.district===2?TRANSIT_MUSIC[0]:MUSIC.playing)):this.phase==='paused'?MUSIC.playing:MUSIC[this.phase];}
  private sync():void{
   if(this.blocked||!this.ctx||this.ctx.state!=='running')return;
   this.ensure('music',this.desiredMusic(),1);
-  const playing=this.phase==='playing';this.ensure('rain',playing?AMBIENCE[0]:undefined,.56);this.ensure('city',playing?AMBIENCE[1]:undefined,.48);this.ensure('signal',playing&&!this.cleared?AMBIENCE[2]:undefined,this.signalLevel());
+  const playing=this.phase==='playing';this.ensure('rain',playing&&this.district===1?AMBIENCE[0]:undefined,.56);this.ensure('city',playing?AMBIENCE[1]:undefined,.48);this.ensure('signal',playing&&!this.cleared?AMBIENCE[2]:undefined,this.signalLevel());
  }
  private fadeOut(l:Loop):void{
   if(!this.ctx||l.retiring)return;const t=this.ctx.currentTime;l.retiring=true;this.retiring.add(l);l.gain.gain.cancelScheduledValues(t);l.gain.gain.setTargetAtTime(0,t,.13);try{l.source.stop(t+.75);}catch{this.stopLoop(l);}
