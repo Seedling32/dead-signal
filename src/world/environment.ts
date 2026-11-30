@@ -23,7 +23,10 @@ export function preloadEnvironment(scene: Phaser.Scene): void {
   image('ns-relay', 'props/signal-relay.png');
 }
 
-export function createEnvironment(scene: Phaser.Scene): void {
+export interface EnvironmentAnchors { signs: Phaser.GameObjects.Image[]; vents: {x: number; y: number}[]; }
+
+export function createEnvironment(scene: Phaser.Scene): EnvironmentAnchors {
+  const anchors: EnvironmentAnchors = { signs: [], vents: [] };
   scene.add.image(0, 0, 'ns-sky').setOrigin(0).setDisplaySize(WIDTH, HEIGHT).setScrollFactor(0).setDepth(-20);
   for (const { key, factor, depth, scale } of layers) {
     const source = scene.textures.get(key).getSourceImage();
@@ -38,14 +41,17 @@ export function createEnvironment(scene: Phaser.Scene): void {
   const rng = new Phaser.Math.RandomDataGenerator(['neon-slums-v04']);
   for (const [left, right] of segments) {
     for (let x = left + 155; x < Math.min(right - 50, 5300); x += rng.between(140, 250)) {
-      const prop = scene.add.image(x, GROUND, 'ns-props', rng.between(0, 7)).setOrigin(.5, 1).setDepth(-3).setAlpha(.82);
+      const frame = rng.between(0, 7);
+      const prop = scene.add.image(x, GROUND, 'ns-props', frame).setOrigin(.5, 1).setDepth(-3).setAlpha(.82);
       prop.setScale(rng.pick([.9, 1, 1.15]));
+      if (frame === 6) anchors.vents.push({ x: x + 17 * prop.scaleX, y: GROUND - 53 * prop.scaleY });
     }
   }
   for (let x = 220, i = 0; x < 5100; x += 460, i++) {
     const y = 218 + (i % 3) * 27;
-    scene.add.image(x, y, 'ns-signs', i % 6).setDepth(-5).setScale(1.25);
+    anchors.signs.push(scene.add.image(x, y, 'ns-signs', i % 6).setDepth(-5).setScale(1.25));
   }
+  return anchors;
 }
 
 // Render the exact same rectangles as the existing invisible collision geometry.
