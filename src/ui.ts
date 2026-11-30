@@ -1,11 +1,15 @@
-import {unlockAudio,toggleSound} from './audio';
+import {audio,unlockAudio,toggleSound} from './audio';
+import {installAudioSettings} from './audio/audioSettings';
 export type Phase='ready'|'playing'|'paused'|'dead'|'won';
 const el=(id:string)=>document.getElementById(id)!;
 export const touch=new Set<string>();
 export const taps=new Set<string>();
 export let onAction:()=>void=()=>{};
 export function setAction(fn:()=>void){onAction=fn;}
+let onAudioPause=()=>{};
+export function setAudioPause(fn:()=>void){onAudioPause=fn;}
 export function phase(p:Phase,score=0){
+ audio.setPhase(p);
  el('overlay').hidden=p==='playing';el('hud').hidden=p==='ready';el('touch').hidden=p!=='playing'||!matchMedia('(pointer: coarse)').matches;
  touch.clear();taps.clear();
  if(p==='playing')return;
@@ -16,7 +20,8 @@ export function hud(hp:number,weapon:string,ammo:number,score:number,progress:nu
  el('health-bar').style.width=`${Math.max(0,hp)}%`;el('health-text').textContent=`${Math.max(0,hp)} HP`;el('weapon').textContent=weapon;el('ammo').textContent=Number.isFinite(ammo)?String(ammo):'∞';el('score').textContent=String(score).padStart(6,'0');el('progress').style.width=`${Math.min(100,progress*100)}%`;
  el('boss-hud').hidden=bossHp===null;el('boss-bar').style.width=`${Math.max(0,bossHp??0)/bossMax*100}%`;el('objective').textContent=cleared?'REACH THE EXIT':bossHp!==null?'NEUTRALIZE RIOT MECH':'REACH THE RELAY';
 }
-el('start').addEventListener('click',()=>{unlockAudio();onAction();});el('mute').addEventListener('click',()=>{unlockAudio();el('mute').textContent=toggleSound()?'SOUND OFF':'SOUND ON';});
+el('start').addEventListener('click',()=>{unlockAudio();onAction();audio.effect('ui/select',undefined,undefined,.6,true);});el('mute').addEventListener('click',()=>{unlockAudio();el('mute').textContent=toggleSound()?'SOUND OFF':'SOUND ON';});
+installAudioSettings(()=>onAudioPause());
 for(const button of document.querySelectorAll<HTMLButtonElement>('[data-control]')){
  const name=button.dataset.control!;button.addEventListener('pointerdown',e=>{e.preventDefault();unlockAudio();button.setPointerCapture(e.pointerId);touch.add(name);taps.add(name);button.classList.add('active');});
  const end=()=>{touch.delete(name);button.classList.remove('active');};button.addEventListener('pointerup',end);button.addEventListener('pointercancel',end);button.addEventListener('lostpointercapture',end);

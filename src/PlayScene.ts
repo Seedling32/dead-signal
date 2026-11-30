@@ -2,13 +2,13 @@ import Phaser from 'phaser';
 import {WIDTH,HEIGHT,WORLD,GROUND,segments,platforms,weapons,enemySpawns,pickupSpawns,type EnemyKind} from './config';
 import {makeTextures} from './art';
 import {preloadEnvironment,createEnvironment,drawTerrain,drawSignalRelay} from './world/environment';
-import {sound} from './audio';
+import {audio,sound} from './audio';
 import {CombatEffects, preloadEffects} from './effects/combatEffects';
 import {EnvironmentEffects} from './effects/environmentEffects';
 import {installEffectsQuality} from './effects/quality';
 import {GHOST_TEXTURE,GHOST_FRAME_SIZE,registerGhostAnimations} from './animations/playerAnimations';
 import {ENEMY_SHEETS, registerEnemyAnimations} from './animations/enemyAnimations';
-import {phase,hud,touch,taps,setAction,type Phase} from './ui';
+import {phase,hud,touch,taps,setAction,setAudioPause,type Phase} from './ui';
 
 type Sprite=Phaser.Physics.Arcade.Sprite;
 type Keys=Record<'a'|'d'|'left'|'right'|'space'|'up'|'w'|'j'|'shift'|'one'|'two'|'three'|'esc',Phaser.Input.Keyboard.Key>;
@@ -20,6 +20,7 @@ const ENEMY_DEATH_TIME: Record<EnemyKind, number> = { thug: 700, drone: 650, tur
 export class PlayScene extends Phaser.Scene {
  private player!:Sprite;private terrain!:Phaser.Physics.Arcade.StaticGroup;private shots!:Phaser.Physics.Arcade.Group;private hostile!:Phaser.Physics.Arcade.Group;private enemyGroup!:Phaser.Physics.Arcade.Group;private pickups!:Phaser.Physics.Arcade.Group;
  private shootAnimUntil=0;private hurtAnimUntil=0;
+ private stepAt=0;private stepAlternate=false;private wasGrounded=true;private machineAt:Record<EnemyKind,number>={thug:0,drone:0,turret:0,boss:0};
  private enemies:Enemy[]=[];private keys!:Keys;private state:Phase='ready';private hp=100;private score=0;private weapon=0;private ammo=[Infinity,0,0];private unlocked=[true,false,false];private facing=1;private lastShot=0;private invulnerableUntil=0;private dashUntil=0;private dashReady=0;private bossDefeated=false;private combatFx!:CombatEffects;private environmentFx!:EnvironmentEffects;private elapsed=0;private lastGrounded=0;private exit!:Phaser.GameObjects.Text;private bossActive=false;private sparks!:Phaser.GameObjects.Particles.ParticleEmitter;
  constructor(){super('Play');}
  preload(){
@@ -35,6 +36,8 @@ export class PlayScene extends Phaser.Scene {
   }
  }
  create(data?:{autoStart?:boolean}){
+  audio.reset();this.stepAt=0;this.stepAlternate=false;this.wasGrounded=true;this.machineAt={thug:0,drone:0,turret:0,boss:0};
+  this.events.once('shutdown',()=>{audio.reset();setAudioPause(()=>{});});
   this.state='ready';this.hp=100;this.score=0;this.weapon=0;this.ammo=[Infinity,0,0];this.unlocked=[true,false,false];this.facing=1;this.lastShot=0;this.invulnerableUntil=0;this.dashUntil=0;this.dashReady=0;this.bossDefeated=false;this.bossActive=false;this.enemies=[];this.elapsed=0;this.lastGrounded=-1000;this.shootAnimUntil=0;this.hurtAnimUntil=0;
   this.physics.world.setBounds(0,0,WORLD,HEIGHT+300);makeTextures(this);const anchors=createEnvironment(this);registerGhostAnimations(this);registerEnemyAnimations(this);
   this.terrain=this.physics.add.staticGroup();this.shots=this.physics.add.group({allowGravity:false});this.hostile=this.physics.add.group({allowGravity:false});this.enemyGroup=this.physics.add.group({allowGravity:false});this.pickups=this.physics.add.group({allowGravity:false,immovable:true});
@@ -48,7 +51,7 @@ export class PlayScene extends Phaser.Scene {
   for(const [x,y,kind] of pickupSpawns){const p=this.pickups.create(x,y,kind) as Sprite;p.setDepth(3).setData('kind',kind);this.tweens.add({targets:p,y:y-5,duration:850,yoyo:true,repeat:-1,ease:'Sine.inOut'});}
   this.exit=this.add.text(5535,GROUND-115,'RELAY LOCKED',{fontFamily:'monospace',fontSize:'16px',color:'#ff418e',backgroundColor:'#15192c',padding:{x:8,y:6}}).setOrigin(.5).setDepth(1);
   drawSignalRelay(this);
-  this.physics.add.collider(this.player,this.terrain);this.physics.add.collider(this.shots,this.terrain,(a)=>{const b=a as Sprite;this.combatFx.impact(b.x,b.y,b.getData('fxColor') as number,b.rotation);b.destroy();});this.physics.add.collider(this.hostile,this.terrain,(a)=>{const b=a as Sprite;this.combatFx.impact(b.x,b.y,b.getData('fxColor') as number,b.rotation);b.destroy();});
+  this.physics.add.collider(this.player,this.terrain);this.physics.add.collider(this.shots,this.terrain,(a)=>{const b=a as Sprite;this.combatFx.impact(b.x,b.y,b.getData('fxColor') as number,b.rotation);audio.effect('combat/terrain-impact',b.x,b.y,.35);b.destroy();});this.physics.add.collider(this.hostile,this.terrain,(a)=>{const b=a as Sprite;this.combatFx.impact(b.x,b.y,b.getData('fxColor') as number,b.rotation);audio.effect('combat/terrain-impact',b.x,b.y,.35);b.destroy();});
   this.physics.add.overlap(this.shots,this.enemyGroup,(a,b)=>this.hitEnemy(a as Sprite,b as Sprite));
   this.physics.add.overlap(this.player,this.hostile,(_a,b)=>{const shot=b as Sprite;const damage=shot.getData('damage') as number;this.combatFx.impact(shot.x,shot.y,0xff477c,shot.rotation);shot.destroy();this.hurt(damage);});
   this.physics.add.overlap(this.player,this.enemyGroup,(_a,b)=>{const enemySprite=b as Sprite;if(!enemySprite.body || !(enemySprite.body as Phaser.Physics.Arcade.Body).enable)return;this.hurt(enemySprite.getData('kind')==='boss'?22:12);});
@@ -58,6 +61,7 @@ export class PlayScene extends Phaser.Scene {
   this.cameras.main.setBounds(0,0,WORLD,HEIGHT).startFollow(this.player,true,.12,.12,-140,0);this.cameras.main.setBackgroundColor('#101020');
   this.sparks=this.add.particles(0,0,'bullet',{emitting:false,speed:{min:50,max:210},angle:{min:0,max:360},lifespan:240,scale:{start:.55,end:0},alpha:{start:1,end:0}}).setDepth(8);
   this.combatFx=new CombatEffects(this);this.environmentFx=new EnvironmentEffects(this,anchors);installEffectsQuality();
+  setAudioPause(()=>{if(this.state==='playing')this.pause();});
   setAction(()=>{if(this.state==='ready')this.begin();else if(this.state==='paused')this.resume();else if(this.state==='dead'||this.state==='won')this.scene.restart({autoStart:true});});
   this.physics.pause();phase('ready');this.renderHud();if(data?.autoStart)this.begin();
  }
@@ -87,14 +91,14 @@ export class PlayScene extends Phaser.Scene {
  private begin(){this.state='playing';this.physics.resume();phase('playing');}
  private resume(){this.state='playing';this.physics.resume();this.player.anims.resume();for(const e of this.enemies)if(e.sprite.active)e.sprite.anims.resume();phase('playing');}
  private pause(){this.state='paused';this.physics.pause();this.player.anims.pause();for(const e of this.enemies)if(e.sprite.active)e.sprite.anims.pause();phase('paused');}
- private end(won:boolean){if(this.state!=='playing')return;this.state=won?'won':'dead';this.physics.pause();this.player.setAlpha(1);this.player.play(won?'ghost-idle':'ghost-death',true);sound(won?'win':'death');this.renderHud();phase(this.state,this.score);}
+ private end(won:boolean){if(this.state!=='playing')return;this.state=won?'won':'dead';this.physics.pause();this.player.setAlpha(1);this.player.play(won?'ghost-idle':'ghost-death',true);this.renderHud();phase(this.state,this.score);sound(won?'win':'death');}
  private shoot(){
   if(this.elapsed<this.lastShot)return;const w=weapons[this.weapon];if(this.ammo[this.weapon]<=0){this.weapon=0;return;}this.lastShot=this.elapsed+w.delay;this.shootAnimUntil=this.elapsed+150;
   if(this.player.anims.currentAnim?.key==='ghost-shoot'&&!this.player.anims.isPlaying)this.player.play('ghost-shoot');
   if(Number.isFinite(this.ammo[this.weapon]))this.ammo[this.weapon]--;
   for(let i=0;i<w.pellets;i++){const angle=w.pellets===1?0:(i-2)*.14;this.projectile(this.shots,this.player.x+this.facing*20,this.player.y-1,this.facing*Math.cos(angle)*w.speed,Math.sin(angle)*w.speed,w.damage,w.color,this.weapon===2?360:950);}
   this.combatFx.muzzle(this.player.x+this.facing*20,this.player.y-1,this.facing>0?0:Math.PI,w.color);
-  this.sparks.explode(4,this.player.x+this.facing*23,this.player.y);sound('fire');
+  this.sparks.explode(4,this.player.x+this.facing*23,this.player.y);sound('fire',this.weapon);
  }
  private projectile(group:Phaser.Physics.Arcade.Group,x:number,y:number,vx:number,vy:number,damage:number,color:number,lifetime:number){
   const b=group.create(x,y,'bullet') as Sprite;b.setTint(color).setDepth(6).setData('damage',damage).setData('expires',this.elapsed+lifetime).setVelocity(vx,vy).setRotation(Math.atan2(vy,vx));(b.body as Phaser.Physics.Arcade.Body).setAllowGravity(false).setSize(10,5);
@@ -107,6 +111,7 @@ export class PlayScene extends Phaser.Scene {
   this.score += e.kind==='boss' ? 2000 : e.kind==='turret' ? 200 : 150;
   this.sparks.explode(e.kind==='boss'?50:18,target.x,target.y);
   this.combatFx.destroyEnemy(target.x,target.y,e.kind==='boss');
+  audio.effect(e.kind==='boss'?'combat/boss-explosion':'combat/explosion',target.x,target.y,e.kind==='boss'?1:.8);
   const body = target.body as Phaser.Physics.Arcade.Body;
   body.enable = false;
   target.setVelocity(0,0);
@@ -114,14 +119,14 @@ export class PlayScene extends Phaser.Scene {
   else if (e.kind === 'drone') this.playIfNeeded(target, 'drone-death');
   else if (e.kind === 'turret') this.playIfNeeded(target, 'turret-death');
   else this.playIfNeeded(target, 'boss-death');
-  if(e.kind==='boss'){this.bossDefeated=true;this.bossActive=false;this.exit.setText('RELAY OFFLINE →').setColor('#59f5e6');this.cameras.main.shake(280,.012);}
+  if(e.kind==='boss'){this.bossDefeated=true;this.bossActive=false;audio.setEncounter(false,true);audio.effect('ui/relay',target.x,target.y,.9);this.exit.setText('RELAY OFFLINE →').setColor('#59f5e6');this.cameras.main.shake(280,.012);}
  }
  private hitEnemy(shot:Sprite,target:Sprite){
-  if(!shot.active||!target.active)return;const e=this.enemies.find(e=>e.sprite===target);if(!e||e.dead)return;const damage=shot.getData('damage') as number;e.hp-=damage;this.combatFx.impact(shot.x,shot.y,shot.getData('fxColor') as number,shot.rotation,damage);shot.destroy();this.sparks.explode(7,target.x,target.y);e.hurtUntil=this.elapsed+120;target.setTintFill(0xffffff);this.time.delayedCall(75,()=>{if(target.active)target.clearTint();});
+  if(!shot.active||!target.active)return;const e=this.enemies.find(e=>e.sprite===target);if(!e||e.dead)return;const damage=shot.getData('damage') as number;e.hp-=damage;this.combatFx.impact(shot.x,shot.y,shot.getData('fxColor') as number,shot.rotation,damage);audio.effect('combat/impact',shot.x,shot.y,.65);shot.destroy();this.sparks.explode(7,target.x,target.y);e.hurtUntil=this.elapsed+120;target.setTintFill(0xffffff);this.time.delayedCall(75,()=>{if(target.active)target.clearTint();});
   if(e.hp<=0)this.killEnemy(e,target);
  }
  private hurt(damage:number){if(this.state!=='playing'||this.elapsed<this.invulnerableUntil||this.elapsed<this.dashUntil)return;this.hp=Math.max(0,this.hp-damage);this.combatFx.playerHurt();this.invulnerableUntil=this.elapsed+850;this.hurtAnimUntil=this.elapsed+150;this.cameras.main.shake(120,.006);sound('hit');if(this.hp<=0)this.end(false);}
- private collect(p:Sprite){if(!p.active)return;const kind=p.getData('kind');if(kind==='health'){if(this.hp===100)return;this.hp=Math.min(100,this.hp+35);}else{const n=kind==='smg'?1:2;this.unlocked[n]=true;this.ammo[n]+=n===1?110:22;this.weapon=n;}this.score+=50;this.sparks.explode(10,p.x,p.y);p.destroy();sound('pickup');}
+ private collect(p:Sprite){if(!p.active)return;const kind=p.getData('kind');if(kind==='health'){if(this.hp===100)return;this.hp=Math.min(100,this.hp+35);}else{const n=kind==='smg'?1:2;this.unlocked[n]=true;this.ammo[n]+=n===1?110:22;this.weapon=n;}this.score+=50;this.sparks.explode(10,p.x,p.y);p.destroy();sound('pickup',kind==='health'?0:1);}
  private updateEnemyAnimation(e: Enemy) {
   const s = e.sprite;
   if (!s.active) return;
@@ -157,6 +162,7 @@ export class PlayScene extends Phaser.Scene {
     s.setFlipX(dx<0); // All four source sprites face right; mirror toward the shot.
     const angle=Math.atan2(dy,dx),speed=e.kind==='boss'?310:240,spread=e.kind==='boss'&&e.hp<BOSS_HP/2?[-.24,0,.24]:[0];for(const offset of spread){const a=angle+offset;this.projectile(this.hostile,s.x+Math.cos(a)*(e.kind==='boss'?45:22),s.y+Math.sin(a)*10,Math.cos(a)*speed,Math.sin(a)*speed,e.kind==='boss'?16:10,0xff477c,2500);} 
     this.combatFx.muzzle(s.x+Math.cos(angle)*(e.kind==='boss'?45:22),s.y+Math.sin(angle)*10,angle,0xff477c);
+    audio.effect(e.kind==='thug'?'enemies/hollow-fire':e.kind==='drone'?'enemies/drone-fire':e.kind==='turret'?'enemies/turret-fire':'enemies/boss-fire',s.x,s.y,.85);
     e.nextFire=this.elapsed+(e.kind==='boss'?e.hp<BOSS_HP/2?650:1000:e.kind==='turret'?1400:e.kind==='drone'?1550:1800);
     e.attackUntil=this.elapsed+(e.kind==='boss'?440:250);
    }
@@ -174,22 +180,36 @@ export class PlayScene extends Phaser.Scene {
   else key='ghost-idle';
   if(this.player.anims.currentAnim?.key!==key)this.player.play(key);
  }
+ private updateMachineAudio(){
+  const cues={thug:'enemies/hollow-glitch',drone:'enemies/drone-motor',turret:'enemies/turret-servo',boss:'enemies/boss-step'} as const;
+  const intervals={thug:1350,drone:480,turret:1800,boss:520};
+  for(const kind of ['thug','drone','turret','boss'] as const){
+   if(this.elapsed<this.machineAt[kind]||(kind==='boss'&&!this.bossActive))continue;
+   let nearest:Enemy|undefined,dist=480;
+   for(const e of this.enemies){if(e.kind!==kind||e.dead||!e.sprite.active)continue;if(kind==='boss'&&Math.abs(e.sprite.body!.velocity.x)<2)continue;const d=Math.hypot(e.sprite.x-this.player.x,e.sprite.y-this.player.y);if(d<dist){nearest=e;dist=d;}}
+   this.machineAt[kind]=this.elapsed+(nearest?intervals[kind]:250);
+   if(nearest)audio.effect(cues[kind],nearest.sprite.x,nearest.sprite.y,kind==='boss'?.7:.35);
+  }
+ }
  private renderHud(){const boss=this.enemies.find(e=>e.kind==='boss' && !e.dead);hud(this.hp,weapons[this.weapon].name,this.ammo[this.weapon],this.score,this.player.x/5535,this.bossActive&&boss&&!this.bossDefeated?boss.hp:null,BOSS_HP,this.bossDefeated);}
  update(_time:number,delta:number){
   const dt=Math.min(delta,40);
   this.environmentFx.update(dt,this.bossDefeated);
   this.combatFx.update(dt,this.state==='paused',this.hp);
   if(Phaser.Input.Keyboard.JustDown(this.keys.esc)){if(this.state==='playing')this.pause();else if(this.state==='paused')this.resume();}
-  if(this.state!=='playing')return;this.elapsed+=dt;
+  if(this.state!=='playing')return;this.elapsed+=dt;audio.listener(this.player.x,this.player.y);
   const k=this.keys,body=this.player.body as Phaser.Physics.Arcade.Body;const left=k.a.isDown||k.left.isDown||touch.has('left'),right=k.d.isDown||k.right.isDown||touch.has('right');const axis=Number(right)-Number(left);if(axis)this.facing=axis;
-  if(body.blocked.down||body.touching.down)this.lastGrounded=this.elapsed;
+  const grounded=body.blocked.down||body.touching.down;
+  if(grounded)this.lastGrounded=this.elapsed;
+  if(grounded&&!this.wasGrounded)audio.effect('player/land',undefined,undefined,.7);this.wasGrounded=grounded;
+  if(grounded&&axis&&this.elapsed>=this.stepAt&&this.elapsed>=this.dashUntil){this.stepAt=this.elapsed+260;this.stepAlternate=!this.stepAlternate;audio.effect(this.stepAlternate?'player/step-1':'player/step-2',undefined,undefined,.55);}
   const jump=Phaser.Input.Keyboard.JustDown(k.space)||Phaser.Input.Keyboard.JustDown(k.up)||Phaser.Input.Keyboard.JustDown(k.w)||taps.has('jump');const dash=Phaser.Input.Keyboard.JustDown(k.shift)||taps.has('dash');taps.clear();
   if(jump&&this.elapsed-this.lastGrounded<95){this.player.setVelocityY(-520);this.lastGrounded=-1000;sound('jump');}
   if(dash&&this.elapsed>=this.dashReady){this.dashUntil=this.elapsed+150;this.dashReady=this.elapsed+1000;sound('dash');this.sparks.explode(10,this.player.x,this.player.y);} 
   this.player.setVelocityX(this.elapsed<this.dashUntil?this.facing*610:axis*250);this.player.setFlipX(this.facing<0);if(this.player.x<18){this.player.setX(18);this.player.setVelocityX(0);}if(this.player.x>WORLD-18){this.player.setX(WORLD-18);this.player.setVelocityX(0);} 
   if(this.elapsed<this.invulnerableUntil)this.player.setAlpha(Math.floor(this.elapsed/70)%2?.35:1);else this.player.setAlpha(1);
-  for(const [i,key] of [k.one,k.two,k.three].entries())if(Phaser.Input.Keyboard.JustDown(key)&&this.unlocked[i]&&this.ammo[i]>0)this.weapon=i;
-  if(k.j.isDown||touch.has('fire'))this.shoot();this.updatePlayerAnimation(body,axis);this.combatFx.dash(this.player,this.facing,this.elapsed<this.dashUntil,dt);this.updateEnemies();
+  for(const [i,key] of [k.one,k.two,k.three].entries())if(Phaser.Input.Keyboard.JustDown(key)&&this.unlocked[i]&&this.ammo[i]>0){if(this.weapon!==i)audio.effect('ui/switch');this.weapon=i;}
+  if(k.j.isDown||touch.has('fire'))this.shoot();this.updatePlayerAnimation(body,axis);this.combatFx.dash(this.player,this.facing,this.elapsed<this.dashUntil,dt);this.updateEnemies();audio.setEncounter(this.bossActive,this.bossDefeated);this.updateMachineAudio();
   for(const group of [this.shots,this.hostile])for(const child of [...group.getChildren()]){const b=child as Sprite;if(this.elapsed>b.getData('expires')||b.x<0||b.x>WORLD||b.y<-50||b.y>HEIGHT+60)b.destroy();}
   if(this.player.y>HEIGHT+70){this.hp=0;this.end(false);return;}
   if(this.bossDefeated&&this.player.x>5535){this.score+=1000;this.end(true);return;}
