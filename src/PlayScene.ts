@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import {WIDTH,HEIGHT,WORLD,GROUND,segments,platforms,weapons,enemySpawns,pickupSpawns,type EnemyKind} from './config';
-import {makeTextures,scenery} from './art';
+import {makeTextures} from './art';
+import {preloadEnvironment,createEnvironment,drawTerrain,drawSignalRelay} from './world/environment';
 import {sound} from './audio';
 import {GHOST_TEXTURE,GHOST_FRAME_SIZE,registerGhostAnimations} from './animations/playerAnimations';
 import {ENEMY_SHEETS, registerEnemyAnimations} from './animations/enemyAnimations';
@@ -19,6 +20,7 @@ export class PlayScene extends Phaser.Scene {
  private enemies:Enemy[]=[];private keys!:Keys;private state:Phase='ready';private hp=100;private score=0;private weapon=0;private ammo=[Infinity,0,0];private unlocked=[true,false,false];private facing=1;private lastShot=0;private invulnerableUntil=0;private dashUntil=0;private dashReady=0;private bossDefeated=false;private rain!:Phaser.GameObjects.Graphics;private droplets:{x:number;y:number;v:number}[]=[];private elapsed=0;private lastGrounded=0;private exit!:Phaser.GameObjects.Text;private bossActive=false;private sparks!:Phaser.GameObjects.Particles.ParticleEmitter;
  constructor(){super('Play');}
  preload(){
+  preloadEnvironment(this);
   if(!this.textures.exists(GHOST_TEXTURE)){
    this.load.spritesheet(GHOST_TEXTURE,'/assets/characters/ghost.png',{frameWidth:GHOST_FRAME_SIZE,frameHeight:GHOST_FRAME_SIZE});
   }
@@ -30,7 +32,7 @@ export class PlayScene extends Phaser.Scene {
  }
  create(data?:{autoStart?:boolean}){
   this.state='ready';this.hp=100;this.score=0;this.weapon=0;this.ammo=[Infinity,0,0];this.unlocked=[true,false,false];this.facing=1;this.lastShot=0;this.invulnerableUntil=0;this.dashUntil=0;this.dashReady=0;this.bossDefeated=false;this.bossActive=false;this.enemies=[];this.elapsed=0;this.lastGrounded=-1000;this.shootAnimUntil=0;this.hurtAnimUntil=0;
-  this.physics.world.setBounds(0,0,WORLD,HEIGHT+300);makeTextures(this);scenery(this);registerGhostAnimations(this);registerEnemyAnimations(this);
+  this.physics.world.setBounds(0,0,WORLD,HEIGHT+300);makeTextures(this);createEnvironment(this);registerGhostAnimations(this);registerEnemyAnimations(this);
   this.terrain=this.physics.add.staticGroup();this.shots=this.physics.add.group({allowGravity:false});this.hostile=this.physics.add.group({allowGravity:false});this.enemyGroup=this.physics.add.group({allowGravity:false});this.pickups=this.physics.add.group({allowGravity:false,immovable:true});
   for(const [left,right] of segments)this.addPlatform(left,GROUND,right-left,HEIGHT-GROUND+30);
   for(const [x,y,w] of platforms)this.addPlatform(x,y,w,18);
@@ -41,7 +43,7 @@ export class PlayScene extends Phaser.Scene {
   for(const [kind,x,y] of enemySpawns)this.spawnEnemy(kind,x,y);
   for(const [x,y,kind] of pickupSpawns){const p=this.pickups.create(x,y,kind) as Sprite;p.setDepth(3).setData('kind',kind);this.tweens.add({targets:p,y:y-5,duration:850,yoyo:true,repeat:-1,ease:'Sine.inOut'});}
   this.exit=this.add.text(5535,GROUND-115,'RELAY LOCKED',{fontFamily:'monospace',fontSize:'16px',color:'#ff418e',backgroundColor:'#15192c',padding:{x:8,y:6}}).setOrigin(.5).setDepth(1);
-  const relay=this.add.graphics().setDepth(-2);relay.fillStyle(0x283149).fillRect(5500,GROUND-160,70,160);relay.lineStyle(3,0x5c6b80).strokeRect(5500,GROUND-160,70,160);relay.fillStyle(0xff418e).fillRect(5522,GROUND-130,26,48);
+  drawSignalRelay(this);
   this.physics.add.collider(this.player,this.terrain);this.physics.add.collider(this.shots,this.terrain,(a)=>{(a as Sprite).destroy();});this.physics.add.collider(this.hostile,this.terrain,(a)=>{(a as Sprite).destroy();});
   this.physics.add.overlap(this.shots,this.enemyGroup,(a,b)=>this.hitEnemy(a as Sprite,b as Sprite));
   this.physics.add.overlap(this.player,this.hostile,(_a,b)=>{const shot=b as Sprite;const damage=shot.getData('damage') as number;shot.destroy();this.hurt(damage);});
@@ -57,8 +59,7 @@ export class PlayScene extends Phaser.Scene {
  }
  private addPlatform(x:number,y:number,w:number,h:number){
   const p=this.terrain.create(x+w/2,y+h/2,'tile') as Phaser.Physics.Arcade.Image;p.setDisplaySize(w,h).refreshBody().setVisible(false);
-  const g=this.add.graphics().setDepth(0);g.fillStyle(0x20253a).fillRect(x,y,w,h);g.fillStyle(0x3c455b).fillRect(x,y,w,5);g.fillStyle(0x59e7db,.7).fillRect(x,y,w,2);g.fillStyle(0x111727).fillRect(x,y+10,w,4);
-  for(let i=x+12;i<x+w-10;i+=34){g.fillStyle(0x384158).fillRect(i,y+7,15,3);if(h>25){g.fillStyle(0x30344a).fillRect(i,y+25,17,24);g.fillStyle(0x8e4975,.45).fillRect(i,y+27,4,10);}}
+  drawTerrain(this,x,y,w,h);
  }
  private configureEnemyBody(kind: EnemyKind, body: Phaser.Physics.Arcade.Body) {
   if (kind === 'thug') body.setSize(36,48).setOffset(14,8);
