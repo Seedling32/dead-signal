@@ -1,0 +1,5 @@
+import Phaser from 'phaser';
+import type {CorporateEnemy} from '../levels/definitions';
+export const CORPORATE_ENEMIES:Record<CorporateEnemy,{size:number;hp:number;body:[number,number,number,number]}>={praetorian:{size:64,hp:80,body:[38,48,13,8]},wraith:{size:64,hp:65,body:[44,34,10,15]},aberration:{size:64,hp:95,body:[46,48,9,8]},executioner:{size:64,hp:125,body:[48,48,8,8]},aegis:{size:256,hp:850,body:[208,96,24,80]}};
+export function preloadCorporateEnemies(s:Phaser.Scene){for(const [key,{size}] of Object.entries(CORPORATE_ENEMIES))if(!s.textures.exists(key))s.load.spritesheet(key,`/assets/enemies/${key}.png`,{frameWidth:size,frameHeight:size});}
+export function registerCorporateAnimations(s:Phaser.Scene){for(const key of Object.keys(CORPORATE_ENEMIES))for(const [row,name,count,fps,repeat] of [[0,'idle',4,6,-1],[1,'run',4,10,-1],[2,'attack',4,12,0],[3,key==='aegis'?'enraged':'hurt',4,8,key==='aegis'?-1:0],[4,'death',5,8,0]] as const){const anim=key+'-'+name;if(!s.anims.exists(anim))s.anims.create({key:anim,frames:s.anims.generateFrameNumbers(key,{start:row*8,end:row*8+count-1}),frameRate:fps,repeat});}}

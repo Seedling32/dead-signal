@@ -9,9 +9,11 @@ export function normalize(v:unknown):Loadout {
  if(typeof a.score==='number'&&Number.isFinite(a.score))out.score=Math.max(0,Math.floor(a.score));
  if(typeof a.hp==='number'&&Number.isFinite(a.hp))out.hp=Math.max(1,Math.min(100,a.hp));return out;
 }
-let saved:{unlocked:District;entry:Loadout}={unlocked:1,entry:fresh()};
-try{const p=JSON.parse(localStorage.getItem(KEY)??'null');if(p?.unlocked===2)saved={unlocked:2,entry:normalize(p.entry)};}catch{/* session only */}
+let saved:{unlocked:District;entry:Loadout;corporate?:Loadout}={unlocked:1,entry:fresh()};
+try{const p=JSON.parse(localStorage.getItem(KEY)??'null');if(p?.unlocked===2||p?.unlocked===3)saved={unlocked:p.unlocked,entry:normalize(p.entry),corporate:p.unlocked===3?normalize(p.corporate):undefined};}catch{/* session only */}
 export function isUnlocked(id:District){return id<=saved.unlocked;}
-export function entryLoadout(id:District):Loadout{return id===2?normalize(saved.entry):fresh();}
-export function unlockTransit(loadout:Loadout){saved={unlocked:2,entry:normalize({...loadout,hp:100})};try{localStorage.setItem(KEY,JSON.stringify(saved));}catch{/* session only */}}
-export interface Checkpoint {x:number;loadout:Loadout;deadIds:number[];collectedIds:number[]}
+export function entryLoadout(id:District):Loadout{return id===3?normalize(saved.corporate):id===2?normalize(saved.entry):fresh();}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(saved));}catch{/* session only */}}
+export function unlockTransit(loadout:Loadout){saved={...saved,unlocked:saved.unlocked===3?3:2,entry:normalize({...loadout,hp:100})};persist();}
+export function unlockCorporate(loadout:Loadout){saved={...saved,unlocked:3,corporate:normalize({...loadout,hp:100})};persist();}
+export interface Checkpoint {x:number;loadout:Loadout;deadIds:number[];collectedIds:number[];panelIds?:number[]}
